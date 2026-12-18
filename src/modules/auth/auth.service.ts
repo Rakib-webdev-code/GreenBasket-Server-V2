@@ -1,0 +1,295 @@
+﻿import bcrypt from "bcryptjs";
+import { Types } from "mongoose";
+import { User } from "../user/user.model.js";
+import { Session } from "./session.model.js";
+import {
+  createAccessToken,
+  createRefreshToken,
+  hashToken,
+  verifyRefreshToken
+} from "./auth.utils.js";
+import type { LoginInput, RegisterInput } from "./auth.validation.js";
+
+const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface AuthTokens {
+  accessToken: string;
+  refreshToken: string;
+  refreshExpiresAt: Date;
+}
+
+export interface SafeUser {
+  id: string;
+  name: string;
+  email: string;
+  photoURL?: string;
+  role: string;
+  managerApprovalStatus?: string;
+  accountStatus: string;
+  authProvider: string;
+  emailVerified: boolean;
+}
+
+const toSafeUser = (user: {
+  _id: Types.ObjectId;
+  name: string;
+  email: string;
+  photoURL?: string;
+  role: string;
+  managerApprovalStatus?: string;
+  accountStatus: string;
+  authProvider: string;
+  emailVerified: boolean;
+}): SafeUser => ({
+  id: user._id.toString(),
+  name: user.name,
+  email: user.email,
+  ...(user.photoURL ? { photoURL: user.photoURL } : {}),
+  role: user.role,
+  ...(user.managerApprovalStatus
+    ? { managerApprovalStatus: user.managerApprovalStatus }
+    : {}),
+  accountStatus: user.accountStatus,
+  authProvider: user.authProvider,
+  emailVerified: user.emailVerified
+});
+
+const createSession = async (
+  userId: Types.ObjectId,
+  userAgent?: string
+): Promise<AuthTokens> => {
+  const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS);
+
+  const session = await Session.create({
+    userId,
+    refreshTokenHash: "pending",
+    expiresAt,
+    revokedAt: null,
+    ...(userAgent ? { userAgent } : {})
+  });
+
+  const refreshToken = createRefreshToken(
+    userId.toString(),
+    session._id.toString(),
+    expiresAt
+  );
+
+  session.refreshTokenHash = hashToken(refreshToken);
+  await session.save();
+
+  return {
+    accessToken: createAccessToken(
+      userId.toString(),
+      session._id.toString()
+    ),
+    refreshToken,
+    refreshExpiresAt: expiresAt
+  };
+};
+
+export const registerUser = async (
+  input: RegisterInput,
+  userAgent?: string
+): Promise<{ user: SafeUser; tokens: AuthTokens }> => {
+  const email = input.email.toLowerCase();
+
+  const existingUser = await User.findOne({ email }).select("_id");
+
+  if (existingUser) {
+    throw Object.assign(
+      new Error("An account with this email already exists"),
+      { statusCode: 409 }
+    );
+  }
+
+  const passwordHash = await bcrypt.hash(input.password, 12);
+
+  try {
+    const user = await User.create({
+      name: input.name,
+      email,
+      passwordHash,
+      ...(input.photoURL ? { photoURL: input.photoURL } : {}),
+      role: input.role,
+      ...(input.role === "store_manager"
+        ? { managerApprovalStatus: "pending" as const }
+        : {}),
+      accountStatus: "active",
+      authProvider: "credentials",
+      emailVerified: false
+    });
+
+    const tokens = await createSession(user._id, userAgent);
+
+    return {
+      user: toSafeUser(user),
+      tokens
+    };
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === 11000
+    ) {
+      throw Object.assign(
+        new Error("An account with this email already exists"),
+        { statusCode: 409 }
+      );
+    }
+
+    throw error;
+  }
+};
+
+export const loginUser = async (
+  input: LoginInput,
+  userAgent?: string
+): Promise<{ user: SafeUser; tokens: AuthTokens }> => {
+  const user = await User.findOne({
+    email: input.email.toLowerCase()
+  }).select("+passwordHash");
+
+  if (
+    !user ||
+    !user.passwordHash ||
+    !(await bcrypt.compare(input.password, user.passwordHash))
+  ) {
+    throw Object.assign(new Error("Invalid email or password"), {
+      statusCode: 401
+    });
+  }
+
+  if (user.accountStatus !== "active") {
+    throw Object.assign(new Error("This account is deactivated"), {
+      statusCode: 403
+    });
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const tokens = await createSession(user._id, userAgent);
+
+  return {
+    user: toSafeUser(user),
+    tokens
+  };
+};
+
+export const refreshSession = async (
+  refreshToken: string
+): Promise<{ user: SafeUser; tokens: AuthTokens }> => {
+  const payload = verifyRefreshToken(refreshToken);
+
+  if (
+    !Types.ObjectId.isValid(payload.sub) ||
+    !Types.ObjectId.isValid(payload.sid)
+  ) {
+    throw Object.assign(new Error("Invalid refresh token"), {
+      statusCode: 401
+    });
+  }
+
+  const now = new Date();
+
+  const session = await Session.findOne({
+    _id: payload.sid,
+    userId: payload.sub,
+    revokedAt: null,
+    expiresAt: { $gt: now }
+  }).select("+refreshTokenHash");
+
+  if (
+    !session ||
+    session.refreshTokenHash !== hashToken(refreshToken)
+  ) {
+    throw Object.assign(
+      new Error("Refresh session is invalid or expired"),
+      { statusCode: 401 }
+    );
+  }
+
+  const user = await User.findById(payload.sub);
+
+  if (!user || user.accountStatus !== "active") {
+    session.revokedAt = now;
+    await session.save();
+
+    throw Object.assign(new Error("Account is unavailable"), {
+      statusCode: 403
+    });
+  }
+
+  const nextRefreshToken = createRefreshToken(
+    user._id.toString(),
+    session._id.toString(),
+    session.expiresAt
+  );
+
+  const rotatedSession = await Session.findOneAndUpdate(
+    {
+      _id: session._id,
+      refreshTokenHash: hashToken(refreshToken),
+      revokedAt: null,
+      expiresAt: { $gt: now }
+    },
+    {
+      $set: {
+        refreshTokenHash: hashToken(nextRefreshToken),
+        lastUsedAt: now
+      }
+    },
+    { new: true }
+  );
+
+  if (!rotatedSession) {
+    throw Object.assign(
+      new Error("Refresh token has already been used"),
+      { statusCode: 401 }
+    );
+  }
+
+  return {
+    user: toSafeUser(user),
+    tokens: {
+      accessToken: createAccessToken(
+        user._id.toString(),
+        session._id.toString()
+      ),
+      refreshToken: nextRefreshToken,
+      refreshExpiresAt: session.expiresAt
+    }
+  };
+};
+
+export const getCurrentUser = async (
+  userId: string
+): Promise<SafeUser | null> => {
+  const user = await User.findById(userId);
+  return user ? toSafeUser(user) : null;
+};
+
+export const revokeSession = async (
+  refreshToken?: string
+): Promise<void> => {
+  if (!refreshToken) return;
+
+  try {
+    const payload = verifyRefreshToken(refreshToken);
+
+    if (!Types.ObjectId.isValid(payload.sid)) return;
+
+    await Session.updateOne(
+      {
+        _id: payload.sid,
+        userId: payload.sub,
+        refreshTokenHash: hashToken(refreshToken),
+        revokedAt: null
+      },
+      { $set: { revokedAt: new Date() } }
+    );
+  } catch {
+    // Logout remains safe when the refresh token is missing or invalid.
+  }
+};

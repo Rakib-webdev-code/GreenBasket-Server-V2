@@ -1,18 +1,21 @@
-﻿import express from "express";
+import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import apiRouter from "./routes/index.js";
+import { env } from "./config/env.js";
 
 const app = express();
+
+const allowedOrigins = env.CLIENT_URL.split(",").map((url) =>
+  url.trim()
+);
 
 app.use(helmet());
 
 app.use(
   cors({
-    origin: process.env.CLIENT_URL?.split(",").map((url) => url.trim()) ?? [
-      "http://localhost:3000"
-    ],
+    origin: allowedOrigins,
     credentials: true
   })
 );

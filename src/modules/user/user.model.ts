@@ -1,4 +1,4 @@
-import { model, models, Schema } from "mongoose";
+import mongoose from "mongoose";
 
 export const USER_ROLES = ["admin", "store_manager", "customer"] as const;
 export const MANAGER_APPROVAL_STATUSES = ["pending", "approved", "rejected"] as const;
@@ -26,7 +26,7 @@ export interface IUser {
   updatedAt?: Date;
 }
 
-const userSchema = new Schema<IUser>(
+const userSchema = new mongoose.Schema<IUser>(
   {
     name: {
       type: String,
@@ -89,4 +89,4 @@ const userSchema = new Schema<IUser>(
 userSchema.index({ role: 1, accountStatus: 1 });
 
 export const User =
-  models.User || model<IUser>("User", userSchema, "users");
+  mongoose.models.User || mongoose.model<IUser>("User", userSchema, "users");

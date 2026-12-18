@@ -1,7 +1,7 @@
-import { model, models, Schema, Types } from "mongoose";
+import mongoose from "mongoose";
 
 export interface ISession {
-  userId: Types.ObjectId;
+  userId: mongoose.Types.ObjectId;
   refreshTokenHash: string;
   expiresAt: Date;
   lastUsedAt?: Date;
@@ -11,10 +11,10 @@ export interface ISession {
   updatedAt?: Date;
 }
 
-const sessionSchema = new Schema<ISession>(
+const sessionSchema = new mongoose.Schema<ISession>(
   {
     userId: {
-      type: Schema.Types.ObjectId,
+      type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true
     },
@@ -50,4 +50,4 @@ sessionSchema.index({ userId: 1 });
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const Session =
-  models.Session || model<ISession>("Session", sessionSchema, "sessions");
+  mongoose.models.Session || mongoose.model<ISession>("Session", sessionSchema, "sessions");
