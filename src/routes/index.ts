@@ -9,6 +9,7 @@ import productRouter from "../modules/product/product.route.js";
 import adminRouter from "../modules/admin/admin.route.js";
 import orderRouter from "../modules/order/order.route.js";
 import paymentRouter from "../modules/payment/payment.route.js";
+import managerRouter from "../modules/manager/manager.route.js";
 
 const router = Router();
 
@@ -22,5 +23,6 @@ router.use("/products", productRouter);
 router.use("/admin", adminRouter);
 router.use("/orders", orderRouter);
 router.use("/payments", paymentRouter);
+router.use("/manager", managerRouter);
 
 export default router;
