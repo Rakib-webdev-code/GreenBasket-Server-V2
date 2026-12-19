@@ -14,6 +14,7 @@ export type AuthProvider = (typeof AUTH_PROVIDERS)[number];
 export interface IUser {
   name: string;
   email: string;
+  googleId?: string;
   passwordHash?: string;
   photoURL?: string;
   role: UserRole;
@@ -38,6 +39,12 @@ const userSchema = new mongoose.Schema<IUser>(
       required: true,
       unique: true,
       lowercase: true,
+      trim: true
+    },
+    googleId: {
+      type: String,
+      unique: true,
+      sparse: true,
       trim: true
     },
     passwordHash: {

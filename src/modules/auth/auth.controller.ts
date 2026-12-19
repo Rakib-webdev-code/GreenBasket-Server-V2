@@ -1,10 +1,12 @@
 import type { Request, Response } from "express";
 import {
   getCurrentUser,
+  googleLoginUser,
   loginUser,
   refreshSession,
   registerUser,
-  revokeSession
+  revokeSession,
+  updateCurrentUser
 } from "./auth.service.js";
 import { loginSchema, registerSchema } from "./auth.validation.js";
 import { env } from "../../config/env.js";
@@ -221,6 +223,90 @@ export const me = async (
     res.status(200).json({
       success: true,
       data: { user }
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+
+export const updateProfile = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    if (!req.auth) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required"
+      });
+      return;
+    }
+
+    const { updateProfileSchema } = await import("./profile.validation.js");
+    const parsed = updateProfileSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid profile information",
+        errors: parsed.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message
+        }))
+      });
+      return;
+    }
+
+    const user = await updateCurrentUser(req.auth.id, parsed.data);
+
+    if (!user) {
+      res.status(404).json({
+        success: false,
+        message: "User not found"
+      });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Profile updated successfully",
+      data: { user }
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+export const googleLogin = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const credential =
+      typeof req.body?.credential === "string"
+        ? req.body.credential.trim()
+        : "";
+
+    if (!credential || credential.length > 10000) {
+      res.status(400).json({
+        success: false,
+        message: "A valid Google credential is required"
+      });
+      return;
+    }
+
+    const result = await googleLoginUser(
+      credential,
+      req.get("user-agent")
+    );
+
+    setAuthCookies(res, result.tokens);
+
+    res.status(200).json({
+      success: true,
+      message: "Google login successful",
+      data: { user: result.user }
     });
   } catch (error) {
     sendError(res, error);

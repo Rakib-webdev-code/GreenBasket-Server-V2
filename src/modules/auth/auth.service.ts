@@ -1,4 +1,6 @@
-﻿import bcrypt from "bcryptjs";
+import bcrypt from "bcryptjs";
+import { OAuth2Client } from "google-auth-library";
+import { env } from "../../config/env.js";
 import { Types } from "mongoose";
 import { User } from "../user/user.model.js";
 import { Session } from "./session.model.js";
@@ -292,4 +294,150 @@ export const revokeSession = async (
   } catch {
     // Logout remains safe when the refresh token is missing or invalid.
   }
+};
+
+
+export const updateCurrentUser = async (
+  userId: string,
+  input: { name?: string; photoURL?: string }
+): Promise<SafeUser | null> => {
+  const user = await User.findById(userId);
+
+  if (!user || user.accountStatus !== "active") {
+    return null;
+  }
+
+  if (input.name !== undefined) {
+    user.name = input.name;
+  }
+
+  if (input.photoURL !== undefined) {
+    user.photoURL = input.photoURL || undefined;
+  }
+
+  await user.save();
+
+  return toSafeUser(user);
+};
+
+// Google Identity Services: verify the ID token before creating a session.
+export const googleLoginUser = async (
+  credential: string,
+  userAgent?: string
+): Promise<{ user: SafeUser; tokens: AuthTokens }> => {
+  if (!env.GOOGLE_CLIENT_ID) {
+    throw Object.assign(new Error("Google authentication is not configured"), {
+      statusCode: 503
+    });
+  }
+
+  let payload;
+
+  try {
+    const client = new OAuth2Client(env.GOOGLE_CLIENT_ID);
+    const ticket = await client.verifyIdToken({
+      idToken: credential,
+      audience: env.GOOGLE_CLIENT_ID
+    });
+
+    payload = ticket.getPayload();
+  } catch {
+    throw Object.assign(new Error("Invalid Google credential"), {
+      statusCode: 401
+    });
+  }
+
+  if (
+    !payload ||
+    !payload.sub ||
+    !payload.email ||
+    payload.email_verified !== true
+  ) {
+    throw Object.assign(new Error("Google email must be verified"), {
+      statusCode: 401
+    });
+  }
+
+  const email = payload.email.toLowerCase();
+  let user = await User.findOne({ googleId: payload.sub });
+
+  if (user && user.email !== email) {
+    throw Object.assign(new Error("Google account identity mismatch"), {
+      statusCode: 401
+    });
+  }
+
+  if (!user) {
+    user = await User.findOne({ email });
+
+    if (user) {
+      if (user.googleId && user.googleId !== payload.sub) {
+        throw Object.assign(new Error("This email is linked to another Google account"), {
+          statusCode: 409
+        });
+      }
+
+      user.googleId = payload.sub;
+      user.emailVerified = true;
+
+      if (!user.photoURL && payload.picture) {
+        user.photoURL = payload.picture;
+      }
+
+      await user.save();
+    } else {
+      try {
+        user = await User.create({
+          name: payload.name?.trim() || email.split("@")[0],
+          email,
+          googleId: payload.sub,
+          ...(payload.picture ? { photoURL: payload.picture } : {}),
+          role: "customer",
+          accountStatus: "active",
+          authProvider: "google",
+          emailVerified: true
+        });
+      } catch (error) {
+        if (
+          typeof error === "object" &&
+          error !== null &&
+          "code" in error &&
+          error.code === 11000
+        ) {
+          user = await User.findOne({
+            $or: [{ googleId: payload.sub }, { email }]
+          });
+
+          if (!user || user.email !== email ||
+              (user.googleId && user.googleId !== payload.sub)) {
+            throw Object.assign(new Error("Google account could not be linked"), {
+              statusCode: 409
+            });
+          }
+
+          user.googleId = payload.sub;
+          user.emailVerified = true;
+          await user.save();
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+
+  if (!user || user.accountStatus !== "active") {
+    throw Object.assign(new Error("This account is unavailable"), {
+      statusCode: 403
+    });
+  }
+
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const tokens = await createSession(user._id, userAgent);
+
+  return {
+    user: toSafeUser(user),
+    tokens
+  };
 };
