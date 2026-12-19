@@ -7,6 +7,7 @@ import uploadRouter from "../modules/upload/upload.route.js";
 import productImageRouter from "../modules/upload/product-image.route.js";
 import productRouter from "../modules/product/product.route.js";
 import adminRouter from "../modules/admin/admin.route.js";
+import orderRouter from "../modules/order/order.route.js";
 
 const router = Router();
 
@@ -18,5 +19,6 @@ router.use("/uploads/product-image", productImageRouter);
 router.use("/uploads", uploadRouter);
 router.use("/products", productRouter);
 router.use("/admin", adminRouter);
+router.use("/orders", orderRouter);
 
 export default router;
