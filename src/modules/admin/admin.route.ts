@@ -9,6 +9,11 @@ import {
   changeManagerAccountStatus
 } from "./admin.controller.js";
 
+import {
+  adminAnalyticsController,
+  adminTransactionsController
+} from "./admin.analytics.controller.js";
+
 const router = Router();
 
 router.use(authenticate, authorize("admin"));
@@ -27,5 +32,8 @@ router.patch(
   validateRequestOrigin,
   changeManagerAccountStatus
 );
+
+router.get("/analytics", adminAnalyticsController);
+router.get("/transactions", adminTransactionsController);
 
 export default router;
