@@ -149,3 +149,84 @@ export async function cancelCustomerOrder(customerId: string, orderId: string) {
 
   return order;
 }
+
+export async function getCustomerDashboardStats(customerId: string) {
+  const customerObjectId = new mongoose.Types.ObjectId(customerId);
+
+  const results = await Order.aggregate([
+    { $match: { customerId: customerObjectId } },
+    {
+      $group: {
+        _id: null,
+        totalOrders: { $sum: 1 },
+        activeOrders: {
+          $sum: {
+            $cond: [
+              {
+                $in: [
+                  "$orderStatus",
+                  ["pending", "confirmed", "processing", "ready_for_delivery", "out_for_delivery"]
+                ]
+              },
+              1,
+              0
+            ]
+          }
+        },
+        deliveredOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "delivered"] }, 1, 0] }
+        },
+        cancelledOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "cancelled"] }, 1, 0] }
+        },
+        pendingPayments: {
+          $sum: { $cond: [{ $eq: ["$paymentStatus", "pending"] }, 1, 0] }
+        },
+        totalSpent: {
+          $sum: {
+            $cond: [
+              {
+                $or: [
+                  { $eq: ["$paymentStatus", "paid"] },
+                  { $eq: ["$orderStatus", "delivered"] }
+                ]
+              },
+              "$totalAmount",
+              0
+            ]
+          }
+        }
+      }
+    },
+    { $project: { _id: 0 } }
+  ]);
+
+  return results[0] ?? {
+    totalOrders: 0,
+    activeOrders: 0,
+    deliveredOrders: 0,
+    cancelledOrders: 0,
+    pendingPayments: 0,
+    totalSpent: 0
+  };
+}
+
+export async function getCustomerOrderPaymentStatus(
+  customerId: string,
+  orderId: string
+) {
+  const order = await Order.findOne({
+    _id: orderId,
+    customerId
+  })
+    .select(
+      "_id orderNumber paymentMethod paymentStatus transactionId orderStatus totalAmount"
+    )
+    .lean();
+
+  if (!order) {
+    throw makeError("Order not found.", 404);
+  }
+
+  return order;
+}

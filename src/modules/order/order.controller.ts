@@ -2,7 +2,9 @@ import type { Request, Response } from "express";
 import {
   createCodOrder,
   getCustomerOrders,
-  cancelCustomerOrder
+  cancelCustomerOrder,
+  getCustomerDashboardStats,
+  getCustomerOrderPaymentStatus
 } from "./order.service.js";
 import { createOrderSchema, orderIdSchema } from "./order.validation.js";
 
@@ -51,16 +53,66 @@ export async function getMyOrdersController(req: Request, res: Response) {
   }
 }
 
+export async function getCustomerDashboardStatsController(
+  req: Request,
+  res: Response
+) {
+  try {
+    const auth = (req as AuthRequest).auth;
+    const stats = await getCustomerDashboardStats(auth!.id);
+
+    return res.status(200).json({
+      success: true,
+      data: { stats }
+    });
+  } catch (error) {
+    return failure(res, error);
+  }
+}
+
+export async function getMyOrderPaymentStatusController(
+  req: Request,
+  res: Response
+) {
+  try {
+    const auth = (req as AuthRequest).auth;
+    const parsedId = orderIdSchema.safeParse(req.params.id);
+
+    if (!parsedId.success) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order ID."
+      });
+    }
+
+    const order = await getCustomerOrderPaymentStatus(
+      auth!.id,
+      parsedId.data
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: { order }
+    });
+  } catch (error) {
+    return failure(res, error);
+  }
+}
+
 export async function cancelOrderController(req: Request, res: Response) {
   try {
     const auth = (req as AuthRequest).auth;
     const parsedId = orderIdSchema.safeParse(req.params.id);
 
     if (!parsedId.success) {
-      return res.status(400).json({ success: false, message: "Invalid order ID." });
+      return res.status(400).json({
+        success: false,
+        message: "Invalid order ID."
+      });
     }
 
     const order = await cancelCustomerOrder(auth!.id, parsedId.data);
+
     return res.status(200).json({
       success: true,
       message: "Order cancelled successfully.",
