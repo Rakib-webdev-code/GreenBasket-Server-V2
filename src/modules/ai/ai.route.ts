@@ -1,5 +1,5 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { validateBody } from "../../middlewares/validate-body.js";
 import { chatSchema } from "./ai.validation.js";
 import { chat } from "./ai.controller.js";
