@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+﻿import { randomBytes } from "node:crypto";
 import Order from "../order/order.model.js";
 import { User } from "../user/user.model.js";
 
@@ -88,10 +88,10 @@ export const initiateSslPayment = async (orderId: string, customerId: string) =>
     total_amount: Number(order.totalAmount).toFixed(2),
     currency: "BDT",
     tran_id: transactionId,
-    success_url: `${config.backendUrl}/api/payments/sslcommerz/success`,
-    fail_url: `${config.backendUrl}/api/payments/sslcommerz/fail`,
-    cancel_url: `${config.backendUrl}/api/payments/sslcommerz/cancel`,
-    ipn_url: `${config.backendUrl}/api/payments/sslcommerz/ipn`,
+    success_url: `${config.backendUrl}/api/v1/payments/sslcommerz/success`,
+    fail_url: `${config.backendUrl}/api/v1/payments/sslcommerz/fail`,
+    cancel_url: `${config.backendUrl}/api/v1/payments/sslcommerz/cancel`,
+    ipn_url: `${config.backendUrl}/api/v1/payments/sslcommerz/ipn`,
     cus_name: customer.name || order.deliveryAddress.customerName,
     cus_email: customer.email,
     cus_phone: order.deliveryAddress.contactNumber,
