@@ -115,41 +115,165 @@ export async function createCodOrder(customerId: string, input: any) {
   }
 }
 
+export async function releaseSslOrderStock(orderId: string) {
+  const session = await mongoose.startSession();
+
+  try {
+    let released = false;
+
+    await session.withTransaction(async () => {
+      const order: any = await Order.findOneAndUpdate(
+        {
+          _id: orderId,
+          paymentMethod: "sslcommerz",
+          paymentStatus: "pending",
+          stockReleasedAt: null
+        },
+        {
+          $set: {
+            paymentStatus: "failed",
+            stockReleasedAt: new Date()
+          }
+        },
+        { new: true, session }
+      );
+
+      if (!order) return;
+
+      for (const item of order.items) {
+        await Product.updateOne(
+          { _id: item.productId },
+          { $inc: { stock: item.quantity } },
+          { session }
+        );
+      }
+
+      released = true;
+    });
+
+    return released;
+  } finally {
+    await session.endSession();
+  }
+}
+
+export async function prepareSslOrderForRetry(orderId: string) {
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      const order: any = await Order.findOne({
+        _id: orderId,
+        paymentMethod: "sslcommerz",
+        paymentStatus: "failed"
+      }).session(session);
+
+      if (!order) {
+        throw makeError("This order is not eligible for payment retry.", 400);
+      }
+
+      // Stock was previously released by a verified failure callback.
+      // Reserve it again before creating another gateway session.
+      if (order.stockReleasedAt) {
+        for (const item of order.items) {
+          const updated = await Product.findOneAndUpdate(
+            {
+              _id: item.productId,
+              isActive: true,
+              stock: { $gte: item.quantity }
+            },
+            { $inc: { stock: -item.quantity } },
+            { new: true, session }
+          );
+
+          if (!updated) {
+            throw makeError(
+              `Insufficient stock for ${item.productName}. Please update your cart.`,
+              409
+            );
+          }
+        }
+      }
+
+      const updatedOrder = await Order.updateOne(
+        {
+          _id: orderId,
+          paymentMethod: "sslcommerz",
+          paymentStatus: "failed"
+        },
+        {
+          $set: {
+            paymentStatus: "pending",
+            stockReleasedAt: null,
+            transactionId: null
+          }
+        },
+        { session }
+      );
+
+      if (updatedOrder.modifiedCount !== 1) {
+        throw makeError("Could not prepare this order for retry.", 409);
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
+}
 export async function getCustomerOrders(customerId: string) {
   return Order.find({ customerId }).sort({ createdAt: -1 }).lean();
 }
 
 export async function cancelCustomerOrder(customerId: string, orderId: string) {
-  const order: any = await Order.findOne({ _id: orderId, customerId });
+  const session = await mongoose.startSession();
 
-  if (!order) throw makeError("Order not found.", 404);
-  if (order.orderStatus !== "pending") {
-    throw makeError("Only pending orders can be cancelled.", 400);
+  try {
+    await session.withTransaction(async () => {
+      const order: any = await Order.findOneAndUpdate(
+        {
+          _id: orderId,
+          customerId,
+          orderStatus: "pending",
+          paymentMethod: "cod",
+          paymentStatus: { $ne: "paid" },
+          stockReleasedAt: null
+        },
+        {
+          $set: {
+            orderStatus: "cancelled",
+            stockReleasedAt: new Date()
+          }
+        },
+        { new: true, session }
+      );
+
+      if (!order) {
+        const existing = await Order.findOne({ _id: orderId, customerId }).session(session);
+
+        if (!existing) throw makeError("Order not found.", 404);
+        throw makeError("This order cannot be cancelled.", 400);
+      }
+
+      for (const group of order.fulfillment) {
+        group.status = "cancelled";
+        group.updatedAt = new Date();
+      }
+
+      await order.save({ session });
+
+      for (const item of order.items) {
+        await Product.updateOne(
+          { _id: item.productId },
+          { $inc: { stock: item.quantity } },
+          { session }
+        );
+      }
+    });
+
+    return await Order.findOne({ _id: orderId, customerId });
+  } finally {
+    await session.endSession();
   }
-  if (order.paymentMethod !== "cod" || order.paymentStatus === "paid") {
-    throw makeError("This order cannot be cancelled through this action.", 400);
-  }
-
-  order.orderStatus = "cancelled";
-  for (const group of order.fulfillment) {
-    group.status = "cancelled";
-    group.updatedAt = new Date();
-  }
-
-  await order.save();
-
-  await Promise.all(
-    order.items.map((item: any) =>
-      Product.updateOne(
-        { _id: item.productId },
-        { $inc: { stock: item.quantity } }
-      )
-    )
-  );
-
-  return order;
 }
-
 export async function getCustomerDashboardStats(customerId: string) {
   const customerObjectId = new mongoose.Types.ObjectId(customerId);
 

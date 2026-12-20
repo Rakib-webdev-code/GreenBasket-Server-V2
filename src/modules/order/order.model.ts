@@ -1,4 +1,4 @@
-import mongoose, { Schema, model, models } from "mongoose";
+import mongoose, { Schema, model } from "mongoose";
 
 const orderItemSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, ref: "Product", required: true },
@@ -39,6 +39,7 @@ const orderSchema = new Schema({
   paymentMethod: { type: String, enum: ["cod", "sslcommerz"], default: "cod" },
   paymentStatus: { type: String, enum: ["pending", "paid", "failed", "refunded"], default: "pending" },
   transactionId: { type: String, default: null },
+  stockReleasedAt: { type: Date, default: null },
   orderStatus: {
     type: String,
     enum: ["pending", "confirmed", "processing", "ready_for_delivery", "out_for_delivery", "delivered", "cancelled"],
@@ -50,5 +51,5 @@ const orderSchema = new Schema({
 orderSchema.index({ customerId: 1, createdAt: -1 });
 orderSchema.index({ "fulfillment.storeId": 1, createdAt: -1 });
 
-const Order = models.Order || model("Order", orderSchema);
+const Order = mongoose.models.Order || model("Order", orderSchema);
 export default Order;

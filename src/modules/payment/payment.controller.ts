@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { initiateSslPayment, processSslCallback } from "./payment.service.js";
+import { findOrderIdByTransactionId, initiateSslPayment, processSslCallback } from "./payment.service.js";
 
 const getCustomerId = (req: Request) => req.auth?.id || "";
 
@@ -62,8 +62,18 @@ const handleCallback = async (
     return res.redirect(resultUrl(result.result, result.orderId));
   } catch {
     const transactionId = String(req.body?.tran_id || "");
+    const frontendUrl = process.env.FRONTEND_URL?.replace(/\/+$/, "");
 
-    return res.redirect(resultUrl("failed", transactionId));
+    if (!frontendUrl) {
+      return res.status(500).send("Payment result URL is not configured.");
+    }
+
+    const orderId = await findOrderIdByTransactionId(transactionId);
+    const destination = orderId
+      ? resultUrl("failed", orderId)
+      : `${frontendUrl}/payment/result?status=failed`;
+
+    return res.redirect(destination);
   }
 };
 
@@ -78,7 +88,15 @@ export const sslCancelController = (req: Request, res: Response) =>
 
 export const sslIpnController = async (req: Request, res: Response) => {
   try {
-    await processSslCallback(req.body || {}, "success");
+    const gatewayStatus = String(req.body?.status || "").toUpperCase();
+    const callbackStatus = gatewayStatus === "CANCELLED"
+      ? "cancel"
+      : gatewayStatus === "FAILED" || gatewayStatus === "EXPIRED" ||
+          gatewayStatus === "UNATTEMPTED"
+        ? "fail"
+        : "success";
+
+    await processSslCallback(req.body || {}, callbackStatus);
 
     return res.status(200).send("IPN received.");
   } catch (error) {
