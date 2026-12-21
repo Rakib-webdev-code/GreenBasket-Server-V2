@@ -6,7 +6,7 @@ function makeError(message: string, statusCode: number) {
   return Object.assign(new Error(message), { statusCode });
 }
 
-export async function createCodOrder(customerId: string, input: any) {
+export async function createCodOrder(customerId: string, input: any, paymentMethod: "cod" | "sslcommerz" = "cod") {
   const quantities = new Map<string, number>();
 
   for (const item of input.items) {
@@ -96,7 +96,7 @@ export async function createCodOrder(customerId: string, input: any) {
       subtotal,
       deliveryFee: 0,
       totalAmount: subtotal,
-      paymentMethod: "cod",
+      paymentMethod: paymentMethod,
       paymentStatus: "pending",
       orderStatus: "pending"
     });

@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+﻿import type { Request, Response } from "express";
 import {
   createCodOrder,
   getCustomerOrders,
@@ -32,7 +32,7 @@ export async function createOrderController(req: Request, res: Response) {
       });
     }
 
-    const order = await createCodOrder(auth!.id, parsed.data);
+    const order = await createCodOrder(auth!.id, parsed.data, parsed.data.paymentMethod);
     return res.status(201).json({
       success: true,
       message: "Your order has been placed successfully.",
