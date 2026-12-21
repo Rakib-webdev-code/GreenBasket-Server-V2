@@ -1,3 +1,4 @@
+import { env } from "../../config/env.js";
 import mongoose from "mongoose";
 import Order from "../order/order.model.js";
 import { Store } from "../store/store.model.js";
@@ -22,8 +23,26 @@ export async function getManagerDashboardStats(managerId: string) {
   const store = await getActiveManagerStore(managerId);
   const storeId = new mongoose.Types.ObjectId(String(store._id));
 
-  const [productCount, results] = await Promise.all([
-    Product.countDocuments({ storeId }),
+  const [productStats, results] = await Promise.all([
+    Product.aggregate([
+      { $match: { storeId } },
+      {
+        $group: {
+          _id: null,
+          productCount: { $sum: 1 },
+          availableProducts: {
+            $sum: { $cond: [{ $and: [{ $eq: ["$isActive", true] }, { $gt: ["$stock", 0] }] }, 1, 0] }
+          },
+          lowStockProducts: {
+            $sum: { $cond: [{ $and: [{ $eq: ["$isActive", true] }, { $gt: ["$stock", 0] }, { $lte: ["$stock", 5] }] }, 1, 0] }
+          },
+          outOfStockProducts: {
+            $sum: { $cond: [{ $lte: ["$stock", 0] }, 1, 0] }
+          }
+        }
+      },
+      { $project: { _id: 0 } }
+    ]),
     Order.aggregate([
       { $match: { "fulfillment.storeId": storeId } },
       { $unwind: "$fulfillment" },
@@ -38,29 +57,19 @@ export async function getManagerDashboardStats(managerId: string) {
           processingOrders: {
             $sum: {
               $cond: [
-                {
-                  $in: [
-                    "$fulfillment.status",
-                    ["confirmed", "processing", "ready_for_delivery", "out_for_delivery"]
-                  ]
-                },
+                { $in: ["$fulfillment.status", ["confirmed", "processing", "ready_for_delivery", "out_for_delivery"]] },
                 1,
                 0
               ]
             }
           },
-          deliveredOrders: {
+          completedOrders: {
             $sum: { $cond: [{ $eq: ["$fulfillment.status", "delivered"] }, 1, 0] }
           },
           revenue: {
             $sum: {
               $cond: [
-                {
-                  $or: [
-                    { $eq: ["$paymentStatus", "paid"] },
-                    { $eq: ["$fulfillment.status", "delivered"] }
-                  ]
-                },
+                { $or: [{ $eq: ["$paymentStatus", "paid"] }, { $eq: ["$fulfillment.status", "delivered"] }] },
                 {
                   $reduce: {
                     input: {
@@ -90,12 +99,17 @@ export async function getManagerDashboardStats(managerId: string) {
       name: store.name,
       status: store.status
     },
-    productCount,
+    ...(productStats[0] ?? {
+      productCount: 0,
+      availableProducts: 0,
+      lowStockProducts: 0,
+      outOfStockProducts: 0
+    }),
     ...(results[0] ?? {
       totalOrders: 0,
       pendingOrders: 0,
       processingOrders: 0,
-      deliveredOrders: 0,
+      completedOrders: 0,
       revenue: 0
     })
   };
@@ -112,6 +126,7 @@ export async function getManagerOrders(
 
   const [orders, total] = await Promise.all([
     Order.find(filter)
+      .populate("customerId", "name email")
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -154,7 +169,8 @@ export async function updateManagerFulfillment(
     "processing",
     "ready_for_delivery",
     "out_for_delivery",
-    "delivered"
+    "delivered",
+    "cancelled"
   ];
 
   if (!allowedStatuses.includes(status)) {
@@ -163,54 +179,157 @@ export async function updateManagerFulfillment(
 
   const store = await getActiveManagerStore(managerId);
   const storeId = new mongoose.Types.ObjectId(String(store._id));
+  const session = await mongoose.startSession();
 
-  const order: any = await Order.findOne({
-    _id: orderId,
-    "fulfillment.storeId": storeId
-  });
+  try {
+    let response: {
+      orderId: string;
+      orderNumber: string;
+      fulfillment: { storeId: string; status: string; updatedAt: Date };
+      orderStatus: string;
+    } | null = null;
 
-  if (!order) throw makeError("Order not found for your store.", 404);
+    await session.withTransaction(async () => {
+      const order: any = await Order.findOne({
+        _id: orderId,
+        "fulfillment.storeId": storeId
+      }).session(session);
 
-  const fulfillment = order.fulfillment.find(
-    (entry: any) => String(entry.storeId) === String(storeId)
-  );
+      if (!order) throw makeError("Order not found for your store.", 404);
 
-  if (!fulfillment) throw makeError("Store fulfillment not found.", 404);
-  if (fulfillment.status === "cancelled") {
-    throw makeError("Cancelled fulfillment cannot be updated.", 400);
+      const fulfillment = order.fulfillment.find(
+        (entry: any) => String(entry.storeId) === String(storeId)
+      );
+
+      if (!fulfillment) throw makeError("Store fulfillment not found.", 404);
+      if (fulfillment.status === "cancelled" || fulfillment.status === "delivered") {
+        throw makeError("This fulfillment can no longer be changed.", 400);
+      }
+      if (status === "cancelled" && order.paymentStatus === "paid") {
+        throw makeError("Paid orders require an administrator refund review before cancellation.", 400);
+      }
+      if (status === "cancelled" && order.paymentMethod === "sslcommerz") {
+        throw makeError("Online-payment orders must be handled through the payment support process.", 400);
+      }
+
+      if (status === "cancelled") {
+        if (!fulfillment.stockReturnedAt) {
+          const cancelledStoreItems = order.items.filter(
+            (entry: any) => String(entry.storeId) === String(storeId)
+          );
+          for (const item of cancelledStoreItems) {
+            await Product.updateOne(
+              { _id: item.productId },
+              { $inc: { stock: item.quantity } },
+              { session }
+            );
+          }
+
+          fulfillment.stockReturnedAt = new Date();
+        }
+      }
+
+      fulfillment.status = status;
+      fulfillment.updatedAt = new Date();
+
+      if (order.paymentMethod === "cod") {
+        const originalSubtotal = Number(order.subtotal || 0);
+        const originalDiscount = Number(order.discountAmount || 0);
+        const discountRate = originalSubtotal > 0
+          ? Math.min(0.999999, Math.max(0, originalDiscount / originalSubtotal))
+          : 0;
+
+        const activeStoreIds = new Set(
+          order.fulfillment
+            .filter((entry: any) => entry.status !== "cancelled")
+            .map((entry: any) => String(entry.storeId))
+        );
+
+        const remainingItems = order.items.filter(
+          (item: any) => activeStoreIds.has(String(item.storeId))
+        );
+
+        const remainingNetAmount = remainingItems.reduce(
+          (sum: number, item: any) => sum + Number(item.lineTotal || 0),
+          0
+        );
+
+        const remainingSubtotal = remainingItems.reduce(
+          (sum: number, item: any) => {
+            const unitOriginalPrice = Number(
+              item.compareAtPrice ??
+              (discountRate > 0
+                ? Number(item.unitPrice) / (1 - discountRate)
+                : item.unitPrice)
+            );
+
+            return sum + unitOriginalPrice * Number(item.quantity);
+          },
+          0
+        );
+
+        order.subtotal = remainingSubtotal;
+        order.discountAmount = Math.max(0, remainingSubtotal - remainingNetAmount);
+        order.deliveryFee = remainingNetAmount > 0 &&
+          remainingNetAmount < env.FREE_DELIVERY_THRESHOLD_BDT
+            ? env.DELIVERY_FEE_BDT
+            : 0;
+        order.totalAmount = remainingNetAmount + order.deliveryFee;
+      }
+
+      const statuses = order.fulfillment.map((entry: any) => entry.status);
+      const activeStatuses = statuses.filter((value: string) => value !== "cancelled");
+
+      if (activeStatuses.length === 0) {
+        order.orderStatus = "cancelled";
+      } else if (activeStatuses.every((value: string) => value === "delivered")) {
+        order.orderStatus = "delivered";
+      } else if (activeStatuses.includes("out_for_delivery")) {
+        order.orderStatus = "out_for_delivery";
+      } else if (activeStatuses.includes("ready_for_delivery")) {
+        order.orderStatus = "ready_for_delivery";
+      } else if (activeStatuses.includes("processing")) {
+        order.orderStatus = "processing";
+      } else if (activeStatuses.includes("confirmed")) {
+        order.orderStatus = "confirmed";
+      } else {
+        order.orderStatus = "pending";
+      }
+
+      if (
+        order.paymentMethod === "cod" &&
+        order.paymentStatus === "pending" &&
+        order.fulfillment.length > 0 &&
+        order.fulfillment.every((entry: any) => ["delivered", "cancelled"].includes(entry.status)) &&
+        order.fulfillment.some((entry: any) => entry.status === "delivered")
+      ) {
+        order.paymentStatus = "paid";
+        order.paidAt = new Date();
+      }
+
+      await order.save({ session });
+
+      response = {
+        orderId: String(order._id),
+        orderNumber: order.orderNumber,
+        fulfillment: {
+          storeId: String(storeId),
+          status: fulfillment.status,
+          updatedAt: fulfillment.updatedAt
+        },
+        orderStatus: order.orderStatus
+      };
+    });
+
+    const finalResponse = response as {
+      orderId: string;
+      orderNumber: string;
+      fulfillment: { storeId: string; status: string; updatedAt: Date };
+      orderStatus: string;
+    } | null;
+    if (!finalResponse) throw makeError("Order status was not updated.", 409);
+    return finalResponse;
+  } finally {
+    await session.endSession();
   }
-
-  fulfillment.status = status;
-  fulfillment.updatedAt = new Date();
-
-  const statuses = order.fulfillment.map((entry: any) => entry.status);
-
-  if (statuses.every((value: string) => value === "delivered")) {
-    order.orderStatus = "delivered";
-  } else if (statuses.every((value: string) => value === "cancelled")) {
-    order.orderStatus = "cancelled";
-  } else if (statuses.includes("out_for_delivery")) {
-    order.orderStatus = "out_for_delivery";
-  } else if (statuses.includes("ready_for_delivery")) {
-    order.orderStatus = "ready_for_delivery";
-  } else if (statuses.includes("processing")) {
-    order.orderStatus = "processing";
-  } else if (statuses.includes("confirmed")) {
-    order.orderStatus = "confirmed";
-  } else {
-    order.orderStatus = "pending";
-  }
-
-  await order.save();
-
-  return {
-    orderId: String(order._id),
-    orderNumber: order.orderNumber,
-    fulfillment: {
-      storeId: String(storeId),
-      status: fulfillment.status,
-      updatedAt: fulfillment.updatedAt
-    },
-    orderStatus: order.orderStatus
-  };
 }

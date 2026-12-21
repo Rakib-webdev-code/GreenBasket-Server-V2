@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { randomBytes } from "node:crypto";
 import { OAuth2Client } from "google-auth-library";
 import { env } from "../../config/env.js";
 import { Types } from "mongoose";
@@ -440,4 +441,85 @@ export const googleLoginUser = async (
     user: toSafeUser(user),
     tokens
   };
+};
+
+export const requestPasswordReset = async (emailInput: string): Promise<void> => {
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+    throw Object.assign(new Error("Password reset email is not configured on the server."), {
+      statusCode: 503
+    });
+  }
+
+  const user = await User.findOne({ email: emailInput.toLowerCase() });
+  if (!user || user.authProvider === "google") return;
+
+  const token = randomBytes(32).toString("hex");
+  const tokenHash = hashToken(token);
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+  user.passwordResetTokenHash = tokenHash;
+  user.passwordResetExpiresAt = expiresAt;
+  await user.save();
+
+  const frontendUrl = env.CLIENT_URL.replace(/\/+$/, "");
+  const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(token)}`;
+
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      from: env.EMAIL_FROM,
+      to: [user.email],
+      subject: "Reset your GreenBasket password",
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto"><h2>Reset your GreenBasket password</h2><p>We received a request to reset your password. This link expires in 30 minutes.</p><p><a href="${resetUrl}" style="display:inline-block;padding:12px 20px;background:#24583d;color:#fff;text-decoration:none;border-radius:8px">Reset password</a></p><p>If you did not request this, you can ignore this email.</p></div>`
+    }),
+    signal: AbortSignal.timeout(12000)
+  });
+
+  if (!response.ok) {
+    user.passwordResetTokenHash = undefined;
+    user.passwordResetExpiresAt = undefined;
+    await user.save();
+    throw Object.assign(new Error("Password reset email could not be sent. Please try again later."), {
+      statusCode: 502
+    });
+  }
+};
+
+export const resetUserPassword = async (
+  token: string,
+  newPassword: string
+): Promise<void> => {
+  const tokenHash = hashToken(token);
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+
+  const user = await User.findOneAndUpdate(
+    {
+      passwordResetTokenHash: tokenHash,
+      passwordResetExpiresAt: { $gt: new Date() },
+      accountStatus: "active"
+    },
+    {
+      $set: { passwordHash },
+      $unset: {
+        passwordResetTokenHash: 1,
+        passwordResetExpiresAt: 1
+      }
+    },
+    { new: true }
+  );
+
+  if (!user) {
+    throw Object.assign(new Error("This password reset link is invalid or expired."), {
+      statusCode: 400
+    });
+  }
+
+  await Session.updateMany(
+    { userId: user._id, revokedAt: null },
+    { $set: { revokedAt: new Date() } }
+  );
 };

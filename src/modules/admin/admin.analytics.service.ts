@@ -9,31 +9,38 @@ type TransactionFilters = {
 };
 
 export const getAdminAnalytics = async () => {
-  const [
-    totalOrders,
-    deliveredOrders,
-    pendingOrders,
-    paidOrders,
-    revenueResult
-  ] = await Promise.all([
-    Order.countDocuments({}),
-    Order.countDocuments({ orderStatus: "delivered" }),
-    Order.countDocuments({ orderStatus: "pending" }),
-    Order.countDocuments({ paymentStatus: "paid" }),
-    Order.aggregate([
-      { $match: { paymentStatus: "paid" } },
-      { $group: { _id: null, total: { $sum: "$totalAmount" } } }
-    ])
+  const [result] = await Order.aggregate([
+    {
+      $group: {
+        _id: null,
+        totalOrders: { $sum: 1 },
+        deliveredOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "delivered"] }, 1, 0] }
+        },
+        pendingOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "pending"] }, 1, 0] }
+        },
+        paidOrders: {
+          $sum: { $cond: [{ $eq: ["$paymentStatus", "paid"] }, 1, 0] }
+        },
+        revenue: {
+          $sum: {
+            $cond: [{ $eq: ["$paymentStatus", "paid"] }, "$totalAmount", 0]
+          }
+        }
+      }
+    },
+    { $project: { _id: 0 } }
   ]);
 
   return {
     orders: {
-      total: totalOrders,
-      delivered: deliveredOrders,
-      pending: pendingOrders,
-      paid: paidOrders
+      total: Number(result?.totalOrders ?? 0),
+      delivered: Number(result?.deliveredOrders ?? 0),
+      pending: Number(result?.pendingOrders ?? 0),
+      paid: Number(result?.paidOrders ?? 0)
     },
-    revenue: Number(revenueResult[0]?.total ?? 0)
+    revenue: Number(result?.revenue ?? 0)
   };
 };
 

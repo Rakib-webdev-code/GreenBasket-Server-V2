@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Order from "./order.model.js";
 import { Product } from "../product/product.model.js";
+import { env } from "../../config/env.js";
 
 function makeError(message: string, statusCode: number) {
   return Object.assign(new Error(message), { statusCode });
@@ -30,6 +31,7 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
   const orderItems: any[] = [];
   const storeMap = new Map<string, { storeId: string; storeName: string }>();
   let subtotal = 0;
+  let discountAmount = 0;
 
   for (const product of products) {
     const store: any = product.storeId;
@@ -45,12 +47,14 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
     }
 
     const unitPrice = Number(product.price);
-    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
-      throw makeError(`Invalid price for ${product.name}.`, 400);
+    const compareAtPrice = Number(product.compareAtPrice ?? product.price);
+    if (!Number.isFinite(unitPrice) || unitPrice < 0 || !Number.isFinite(compareAtPrice) || compareAtPrice < unitPrice) {
+      throw makeError(`Invalid price or discount for ${product.name}.`, 400);
     }
 
     const lineTotal = unitPrice * quantity;
-    subtotal += lineTotal;
+    subtotal += compareAtPrice * quantity;
+    discountAmount += (compareAtPrice - unitPrice) * quantity;
 
     const storeId = String(store._id);
     storeMap.set(storeId, { storeId, storeName: store.name });
@@ -64,6 +68,7 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
       unit: product.unit,
       quantity,
       unitPrice,
+      compareAtPrice,
       lineTotal
     });
   }
@@ -85,6 +90,10 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
       reserved.push({ productId: item.productId, quantity: item.quantity });
     }
 
+    const deliveryFee = subtotal - discountAmount >= env.FREE_DELIVERY_THRESHOLD_BDT
+      ? 0
+      : env.DELIVERY_FEE_BDT;
+    const totalAmount = subtotal - discountAmount + deliveryFee;
     const orderNumber = `GB-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const order = await Order.create({
@@ -94,8 +103,9 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
       fulfillment: [...storeMap.values()],
       deliveryAddress: input.deliveryAddress,
       subtotal,
-      deliveryFee: 0,
-      totalAmount: subtotal,
+      discountAmount,
+      deliveryFee,
+      totalAmount,
       paymentMethod: paymentMethod,
       paymentStatus: "pending",
       orderStatus: "pending"
@@ -233,9 +243,12 @@ export async function cancelCustomerOrder(customerId: string, orderId: string) {
           _id: orderId,
           customerId,
           orderStatus: "pending",
-          paymentMethod: "cod",
-          paymentStatus: { $ne: "paid" },
-          stockReleasedAt: null
+          paymentStatus: "pending",
+          stockReleasedAt: null,
+          $or: [
+            { paymentMethod: "cod" },
+            { paymentMethod: "sslcommerz", transactionId: null }
+          ]
         },
         {
           $set: {
@@ -254,19 +267,27 @@ export async function cancelCustomerOrder(customerId: string, orderId: string) {
       }
 
       for (const group of order.fulfillment) {
+        if (!group.stockReturnedAt) {
+          const groupItems = order.items.filter(
+            (item: any) => String(item.storeId) === String(group.storeId)
+          );
+
+          for (const item of groupItems) {
+            await Product.updateOne(
+              { _id: item.productId },
+              { $inc: { stock: item.quantity } },
+              { session }
+            );
+          }
+
+          group.stockReturnedAt = new Date();
+        }
+
         group.status = "cancelled";
         group.updatedAt = new Date();
       }
 
       await order.save({ session });
-
-      for (const item of order.items) {
-        await Product.updateOne(
-          { _id: item.productId },
-          { $inc: { stock: item.quantity } },
-          { session }
-        );
-      }
     });
 
     return await Order.findOne({ _id: orderId, customerId });
@@ -297,7 +318,13 @@ export async function getCustomerDashboardStats(customerId: string) {
             ]
           }
         },
+        pendingOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "pending"] }, 1, 0] }
+        },
         deliveredOrders: {
+          $sum: { $cond: [{ $eq: ["$orderStatus", "delivered"] }, 1, 0] }
+        },
+        completedOrders: {
           $sum: { $cond: [{ $eq: ["$orderStatus", "delivered"] }, 1, 0] }
         },
         cancelledOrders: {
@@ -328,7 +355,9 @@ export async function getCustomerDashboardStats(customerId: string) {
   return results[0] ?? {
     totalOrders: 0,
     activeOrders: 0,
+    pendingOrders: 0,
     deliveredOrders: 0,
+    completedOrders: 0,
     cancelledOrders: 0,
     pendingPayments: 0,
     totalSpent: 0

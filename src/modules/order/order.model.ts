@@ -9,6 +9,7 @@ const orderItemSchema = new Schema({
   unit: { type: String, required: true },
   quantity: { type: Number, required: true, min: 1 },
   unitPrice: { type: Number, required: true, min: 0 },
+  compareAtPrice: { type: Number, min: 0 },
   lineTotal: { type: Number, required: true, min: 0 }
 }, { _id: false });
 
@@ -20,7 +21,8 @@ const fulfillmentSchema = new Schema({
     enum: ["pending", "confirmed", "processing", "ready_for_delivery", "out_for_delivery", "delivered", "cancelled"],
     default: "pending"
   },
-  updatedAt: { type: Date, default: Date.now }
+  updatedAt: { type: Date, default: Date.now },
+  stockReturnedAt: { type: Date, default: null }
 }, { _id: false });
 
 const orderSchema = new Schema({
@@ -34,11 +36,13 @@ const orderSchema = new Schema({
     address: { type: String, required: true }
   },
   subtotal: { type: Number, required: true, min: 0 },
+  discountAmount: { type: Number, default: 0, min: 0 },
   deliveryFee: { type: Number, default: 0, min: 0 },
   totalAmount: { type: Number, required: true, min: 0 },
   paymentMethod: { type: String, enum: ["cod", "sslcommerz"], default: "cod" },
   paymentStatus: { type: String, enum: ["pending", "paid", "failed", "refunded"], default: "pending" },
   transactionId: { type: String, default: null },
+  paidAt: { type: Date, default: null },
   stockReleasedAt: { type: Date, default: null },
   orderStatus: {
     type: String,

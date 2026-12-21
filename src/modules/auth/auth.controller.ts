@@ -6,9 +6,11 @@ import {
   refreshSession,
   registerUser,
   revokeSession,
-  updateCurrentUser
+  updateCurrentUser,
+  requestPasswordReset,
+  resetUserPassword
 } from "./auth.service.js";
-import { loginSchema, registerSchema } from "./auth.validation.js";
+import { forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema } from "./auth.validation.js";
 import { env } from "../../config/env.js";
 
 const ACCESS_COOKIE = "gb_access";
@@ -307,6 +309,59 @@ export const googleLogin = async (
       success: true,
       message: "Google login successful",
       data: { user: result.user }
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+
+export const forgotPassword = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const parsed = forgotPasswordSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: "Enter a valid email address."
+      });
+      return;
+    }
+
+    await requestPasswordReset(parsed.data.email);
+
+    res.status(200).json({
+      success: true,
+      message: "If an eligible account exists, a password reset email has been sent."
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+};
+
+export const resetPassword = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const parsed = resetPasswordSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: "Password must be at least 6 characters and include uppercase and lowercase letters."
+      });
+      return;
+    }
+
+    await resetUserPassword(parsed.data.token, parsed.data.password);
+
+    res.status(200).json({
+      success: true,
+      message: "Password updated successfully. Please sign in again."
     });
   } catch (error) {
     sendError(res, error);

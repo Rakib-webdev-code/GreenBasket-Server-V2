@@ -97,9 +97,10 @@ export const initiateSslPayment = async (orderId: string, customerId: string) =>
             transactionId: order.transactionId,
             paymentMethod: "sslcommerz",
             paymentStatus: "pending",
+            orderStatus: { $ne: "cancelled" },
             stockReleasedAt: null
           },
-          { $set: { paymentStatus: "paid" } },
+          { $set: { paymentStatus: "paid", paidAt: new Date() } },
           { new: true }
         );
 
@@ -391,10 +392,11 @@ export const processSslCallback = async (
       transactionId,
       paymentMethod: "sslcommerz",
       paymentStatus: "pending",
+      orderStatus: { $ne: "cancelled" },
       stockReleasedAt: null
     },
     {
-      $set: { paymentStatus: "paid" }
+      $set: { paymentStatus: "paid", paidAt: new Date() }
     },
     { new: true }
   );
