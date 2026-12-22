@@ -1,4 +1,4 @@
-﻿import mongoose from "mongoose";
+import mongoose from "mongoose";
 import { env } from "./env.js";
 
 export const connectDatabase = async (): Promise<void> => {
@@ -12,4 +12,17 @@ export const connectDatabase = async (): Promise<void> => {
     console.error("MongoDB connection failed:", error);
     throw error;
   }
+};
+
+let connection: Promise<void> | null = null;
+
+// Serverless hosts (Vercel) may import the app without running server.ts.
+export const ensureDatabase = (): Promise<void> => {
+  if (mongoose.connection.readyState === 1) return Promise.resolve();
+
+  connection ??= connectDatabase().finally(() => {
+    connection = null;
+  });
+
+  return connection;
 };

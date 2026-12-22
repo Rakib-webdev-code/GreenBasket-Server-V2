@@ -242,7 +242,8 @@ const validateTransaction = async (
     !["VALID", "VALIDATED"].includes(status) ||
     result.tran_id !== expectedTransactionId ||
     result.val_id !== valId ||
-    result.store_id !== config.storeId ||
+    // The validation API response normally has no store_id.
+    (result.store_id !== undefined && result.store_id !== config.storeId) ||
     !Number.isFinite(amount) ||
     Math.abs(amount - expectedAmount) > 0.01 ||
     currency !== "BDT"
@@ -286,7 +287,10 @@ const queryTransaction = async (
     ? result.element
     : result.element
       ? [result.element]
-      : [];
+      // A single transaction can come back as top-level fields.
+      : result.tran_id
+        ? [result]
+        : [];
 
   const transaction = entries.find(
     (entry: Record<string, any>) => String(entry.tran_id || "") === transactionId

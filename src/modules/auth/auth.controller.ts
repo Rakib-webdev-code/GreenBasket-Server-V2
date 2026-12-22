@@ -105,8 +105,7 @@ export const register = async (
       req.get("user-agent")
     );
 
-    setAuthCookies(res, result.tokens);
-
+    // No cookies here: the user signs in from the login page after registering.
     res.status(201).json({
       success: true,
       message:
@@ -300,7 +299,8 @@ export const googleLogin = async (
 
     const result = await googleLoginUser(
       credential,
-      req.get("user-agent")
+      req.get("user-agent"),
+      req.body?.role === "store_manager" ? "store_manager" : "customer"
     );
 
     setAuthCookies(res, result.tokens);

@@ -324,7 +324,8 @@ export const updateCurrentUser = async (
 // Google Identity Services: verify the ID token before creating a session.
 export const googleLoginUser = async (
   credential: string,
-  userAgent?: string
+  userAgent?: string,
+  requestedRole: "customer" | "store_manager" = "customer"
 ): Promise<{ user: SafeUser; tokens: AuthTokens }> => {
   if (!env.GOOGLE_CLIENT_ID) {
     throw Object.assign(new Error("Google authentication is not configured"), {
@@ -393,7 +394,10 @@ export const googleLoginUser = async (
           email,
           googleId: payload.sub,
           ...(payload.picture ? { photoURL: payload.picture } : {}),
-          role: "customer",
+          role: requestedRole,
+          ...(requestedRole === "store_manager"
+            ? { managerApprovalStatus: "pending" as const }
+            : {}),
           accountStatus: "active",
           authProvider: "google",
           emailVerified: true
