@@ -1,0 +1,55 @@
+# 🧺 GreenBasket — Server
+
+REST API for the GreenBasket grocery marketplace and delivery system.
+
+**Live site:** https://green-basket-client-v2.vercel.app  
+**Live API:** https://green-basket-server-v2.vercel.app  
+**Client repository:** https://github.com/Rakib-webdev-code/GreenBasket-Client-V2  
+**Server repository:** https://github.com/Rakib-webdev-code/GreenBasket-Server-V2  
+
+## ✨ Key Features
+
+- JWT authentication with HTTP-only cookies and Google sign-in
+- Role-based access for customers, store managers and admins
+- Store, category, product and order management with stock control
+- SSLCommerz payment with server-side verification
+- MongoDB analytics for dashboards
+- Google Gemini grocery assistant
+- Cloudinary image upload
+- Rate limiting and security headers
+
+## 📦 NPM Packages
+
+| Package | Use |
+| --- | --- |
+| express, cors, cookie-parser | API server |
+| mongoose | MongoDB models and queries |
+| bcryptjs, jsonwebtoken, google-auth-library | Authentication |
+| zod | Request and environment validation |
+| helmet, express-rate-limit | Security |
+| multer, cloudinary | Image upload |
+| dotenv | Environment variables |
+| typescript, tsx | Development and build |
+
+## 🚀 Run Locally
+
+```bash
+npm install
+cp .env.example .env
+npm run seed   # creates the first admin and the categories
+npm run dev
+```
+
+The API runs at http://localhost:5000 with routes under `/api/v1`.
+
+## 🔐 Environment Variables
+
+| Group | Names |
+| --- | --- |
+| App | NODE_ENV, PORT, CLIENT_URL, FRONTEND_URL, BACKEND_URL |
+| Database and auth | MONGODB_URI, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, GOOGLE_CLIENT_ID |
+| Payment | SSLCOMMERZ_STORE_ID, SSLCOMMERZ_STORE_PASSWORD, SSLCOMMERZ_IS_LIVE |
+| Images | CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET |
+| AI and email | GEMINI_API_KEY, GEMINI_MODEL, RESEND_API_KEY, EMAIL_FROM |
+| Orders | DELIVERY_FEE_BDT, FREE_DELIVERY_THRESHOLD_BDT |
+| Seed | SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD |
