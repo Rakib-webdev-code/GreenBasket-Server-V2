@@ -274,7 +274,14 @@ export async function updateManagerFulfillment(
           remainingNetAmount < env.FREE_DELIVERY_THRESHOLD_BDT
             ? env.DELIVERY_FEE_BDT
             : 0;
-        order.totalAmount = remainingNetAmount + order.deliveryFee;
+        const allNetAmount = order.items.reduce(
+          (sum: number, item: any) => sum + Number(item.lineTotal || 0),
+          0
+        );
+        order.couponDiscount = allNetAmount > 0
+          ? Math.round((Number(order.couponOriginalDiscount || 0) * remainingNetAmount / allNetAmount) * 100) / 100
+          : 0;
+        order.totalAmount = remainingNetAmount - order.couponDiscount + order.deliveryFee;
       }
 
       const statuses = order.fulfillment.map((entry: any) => entry.status);

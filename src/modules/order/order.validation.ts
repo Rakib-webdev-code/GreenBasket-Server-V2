@@ -6,6 +6,7 @@ export const createOrderSchema = z.object({
     quantity: z.number().int().min(1).max(100)
   })).min(1).max(50),
   paymentMethod: z.enum(["cod", "sslcommerz"]).default("cod"),
+  couponCode: z.string().trim().max(20).optional(),
   deliveryAddress: z.object({
     customerName: z.string().trim().min(2).max(100),
     contactNumber: z.string().trim().min(7).max(20),

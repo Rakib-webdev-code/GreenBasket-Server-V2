@@ -12,6 +12,10 @@ import paymentRouter from "../modules/payment/payment.route.js";
 import managerRouter from "../modules/manager/manager.route.js";
 import aiRouter from "../modules/ai/ai.route.js";
 
+import wishlistRouter from "../modules/wishlist/wishlist.route.js";
+import reviewRouter from "../modules/review/review.route.js";
+import couponRouter from "../modules/coupon/coupon.route.js";
+
 const router = Router();
 
 router.use("/health", healthRouter);
@@ -26,5 +30,9 @@ router.use("/orders", orderRouter);
 router.use("/payments", paymentRouter);
 router.use("/manager", managerRouter);
 router.use("/ai", aiRouter);
+
+router.use("/wishlist", wishlistRouter);
+router.use("/reviews", reviewRouter);
+router.use("/coupons", couponRouter);
 
 export default router;

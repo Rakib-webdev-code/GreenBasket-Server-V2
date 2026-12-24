@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Order from "./order.model.js";
 import { Product } from "../product/product.model.js";
 import { env } from "../../config/env.js";
+import { activeUse, checkCoupon, Coupon } from "../coupon/coupon.service.js";
 
 function makeError(message: string, statusCode: number) {
   return Object.assign(new Error(message), { statusCode });
@@ -73,6 +74,11 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
     });
   }
 
+  // Validate before reserving stock. The discount is always computed here.
+  const coupon = input.couponCode
+    ? await checkCoupon(input.couponCode, customerId, subtotal - discountAmount)
+    : null;
+
   const reserved: Array<{ productId: any; quantity: number }> = [];
 
   try {
@@ -93,7 +99,8 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
     const deliveryFee = subtotal - discountAmount >= env.FREE_DELIVERY_THRESHOLD_BDT
       ? 0
       : env.DELIVERY_FEE_BDT;
-    const totalAmount = subtotal - discountAmount + deliveryFee;
+    const couponDiscount = coupon?.discount ?? 0;
+    const totalAmount = subtotal - discountAmount - couponDiscount + deliveryFee;
     const orderNumber = `GB-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
     const order = await Order.create({
@@ -104,12 +111,29 @@ export async function createCodOrder(customerId: string, input: any, paymentMeth
       deliveryAddress: input.deliveryAddress,
       subtotal,
       discountAmount,
+      couponCode: coupon?.code ?? null,
+      couponDiscount,
+      couponOriginalDiscount: couponDiscount,
       deliveryFee,
       totalAmount,
       paymentMethod: paymentMethod,
       paymentStatus: "pending",
       orderStatus: "pending"
     });
+
+    // Re-check after saving so two simultaneous orders cannot exceed the limit.
+    if (coupon) {
+      const earlier = { ...activeUse(coupon.code), _id: { $lte: order._id } };
+      const [total, own] = await Promise.all([
+        Order.countDocuments(earlier),
+        Order.countDocuments({ ...earlier, customerId })
+      ]);
+
+      if (total > coupon.usageLimit || own > 1) {
+        await Order.deleteOne({ _id: order._id });
+        throw makeError("This coupon is no longer available.", 409);
+      }
+    }
 
     return order;
   } catch (error) {
@@ -180,6 +204,16 @@ export async function prepareSslOrderForRetry(orderId: string) {
 
       if (!order) {
         throw makeError("This order is not eligible for payment retry.", 400);
+      }
+
+      if (order.couponCode) {
+        const coupon: any = await Coupon.findOne({ code: order.couponCode }).session(session);
+        const used = await Order.countDocuments(activeUse(order.couponCode)).session(session);
+        const own = await Order.countDocuments({ ...activeUse(order.couponCode), customerId: order.customerId }).session(session);
+
+        if (!coupon || used >= coupon.usageLimit || own > 0) {
+          throw makeError("The coupon on this order is no longer available. Please place a new order.", 409);
+        }
       }
 
       // Stock was previously released by a verified failure callback.
