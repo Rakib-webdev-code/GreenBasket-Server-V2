@@ -13,10 +13,22 @@ REST API for the GreenBasket grocery marketplace and delivery system.
 - Role-based access for customers, store managers and admins
 - Store, category, product and order management with stock control
 - SSLCommerz payment with server-side verification
+- Wishlist API for customers
+- Coupons with backend discount calculation, expiry and usage limits
+- Product reviews and average ratings, limited to verified buyers
 - MongoDB analytics for dashboards
 - Google Gemini grocery assistant
 - Cloudinary image upload
 - Rate limiting and security headers
+
+## 🧭 Main Routes
+
+| Route | Purpose |
+| --- | --- |
+| `/api/v1/wishlist` | Saved products (customer) |
+| `/api/v1/coupons` | Manage coupons (admin) |
+| `/api/v1/coupons/validate` | Check a coupon (customer) |
+| `/api/v1/reviews/product/:productId` | Read and write reviews |
 
 ## 📦 NPM Packages
 
