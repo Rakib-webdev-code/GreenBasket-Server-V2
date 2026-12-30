@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 import { User } from "../user/user.model.js";
-import { Session } from "../auth/session.model.js";
 import { Store } from "../store/store.model.js";
 import { Product } from "../product/product.model.js";
 
@@ -164,12 +163,11 @@ export async function updateManagerAccountStatus(
   let revokedSessions = 0;
 
   if (accountStatus === "deactivated") {
-    const result = await Session.updateMany(
-      { userId: manager._id, revokedAt: null },
-      { $set: { revokedAt: new Date() } }
-    );
+    const result = await mongoose.connection
+      .collection("auth_sessions")
+      .deleteMany({ userId: manager._id });
 
-    revokedSessions = result.modifiedCount;
+    revokedSessions = result.deletedCount;
 
     await Store.updateMany(
       { managerId: manager._id },

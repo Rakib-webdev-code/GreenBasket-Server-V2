@@ -11,8 +11,10 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().email().optional().or(z.literal("")),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
-  JWT_ACCESS_SECRET: z.string().min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
-  JWT_REFRESH_SECRET: z.string().min(32, "JWT_REFRESH_SECRET must be at least 32 characters"),
+  BETTER_AUTH_SECRET: z.string().min(32, "BETTER_AUTH_SECRET must be at least 32 characters").optional(),
+  BETTER_AUTH_URL: z.string().url().optional().or(z.literal("").transform(() => undefined)),
+  // Older deployments already have this value; it is used only if BETTER_AUTH_SECRET is missing.
+  JWT_ACCESS_SECRET: z.string().min(32).optional().or(z.literal("").transform(() => undefined)),
   GOOGLE_CLIENT_ID: z.string().min(1).optional().or(z.literal("")),
   GEMINI_API_KEY: z.string().min(1).optional().or(z.literal("")),
   GEMINI_MODEL: z.string().default("gemini-3.8-flash"),
@@ -21,7 +23,12 @@ const envSchema = z.object({
   CLOUDINARY_API_SECRET: z.string().optional()
 });
 
-const parsedEnv = envSchema.safeParse(process.env);
+const parsedEnv = envSchema
+  .refine((value) => value.BETTER_AUTH_SECRET || value.JWT_ACCESS_SECRET, {
+    message: "BETTER_AUTH_SECRET is required (at least 32 characters)",
+    path: ["BETTER_AUTH_SECRET"]
+  })
+  .safeParse(process.env);
 
 if (!parsedEnv.success) {
   console.error("Invalid environment configuration:");

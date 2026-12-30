@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { connectDatabase } from "../config/database.js";
+import { migrateLegacyAccounts } from "../modules/auth/migrate-accounts.js";
 import { Category } from "../modules/category/category.model.js";
 import { User } from "../modules/user/user.model.js";
 
@@ -45,6 +46,8 @@ const seed = async (): Promise<void> => {
   } else {
     console.log("Admin account already exists (password unchanged)");
   }
+
+  await migrateLegacyAccounts();
 
   for (const [name, slug] of categories) {
     await Category.updateOne(

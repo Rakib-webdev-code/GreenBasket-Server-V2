@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { env } from "./env.js";
+import { migrateLegacyAccounts } from "../modules/auth/migrate-accounts.js";
 
 export const connectDatabase = async (): Promise<void> => {
   try {
@@ -8,6 +9,7 @@ export const connectDatabase = async (): Promise<void> => {
     });
 
     console.log(`MongoDB connected: ${mongoose.connection.name}`);
+    await migrateLegacyAccounts();
   } catch (error) {
     console.error("MongoDB connection failed:", error);
     throw error;
@@ -15,14 +17,19 @@ export const connectDatabase = async (): Promise<void> => {
 };
 
 let connection: Promise<void> | null = null;
+let ready = false;
 
 // Serverless hosts (Vercel) may import the app without running server.ts.
 export const ensureDatabase = (): Promise<void> => {
-  if (mongoose.connection.readyState === 1) return Promise.resolve();
+  if (ready && mongoose.connection.readyState === 1) return Promise.resolve();
 
-  connection ??= connectDatabase().finally(() => {
-    connection = null;
-  });
+  connection ??= (mongoose.connection.readyState === 1 ? migrateLegacyAccounts() : connectDatabase())
+    .then(() => {
+      ready = true;
+    })
+    .finally(() => {
+      connection = null;
+    });
 
   return connection;
 };

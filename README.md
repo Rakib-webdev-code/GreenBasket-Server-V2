@@ -9,7 +9,7 @@ REST API for the GreenBasket grocery marketplace and delivery system.
 
 ## ✨ Key Features
 
-- JWT authentication with HTTP-only cookies and Google sign-in
+- Authentication with Better Auth: email/password, Google sign-in, password reset and database sessions in HTTP-only cookies
 - Role-based access for customers, store managers and admins
 - Store, category, product and order management with stock control
 - SSLCommerz payment with server-side verification
@@ -36,7 +36,8 @@ REST API for the GreenBasket grocery marketplace and delivery system.
 | --- | --- |
 | express, cors, cookie-parser | API server |
 | mongoose | MongoDB models and queries |
-| bcryptjs, jsonwebtoken, google-auth-library | Authentication |
+| better-auth, @better-auth/mongo-adapter | Authentication and sessions |
+| bcryptjs | Password hashing |
 | zod | Request and environment validation |
 | helmet, express-rate-limit | Security |
 | multer, cloudinary | Image upload |
@@ -59,7 +60,7 @@ The API runs at http://localhost:5000 with routes under `/api/v1`.
 | Group | Names |
 | --- | --- |
 | App | NODE_ENV, PORT, CLIENT_URL, FRONTEND_URL, BACKEND_URL |
-| Database and auth | MONGODB_URI, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, GOOGLE_CLIENT_ID |
+| Database and auth | MONGODB_URI, BETTER_AUTH_SECRET, BETTER_AUTH_URL, GOOGLE_CLIENT_ID |
 | Payment | SSLCOMMERZ_STORE_ID, SSLCOMMERZ_STORE_PASSWORD, SSLCOMMERZ_IS_LIVE |
 | Images | CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET |
 | AI and email | GEMINI_API_KEY, GEMINI_MODEL, RESEND_API_KEY, EMAIL_FROM |

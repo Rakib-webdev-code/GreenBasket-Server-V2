@@ -1,6 +1,6 @@
-﻿import type { NextFunction, Request, Response } from "express";
-import { Session } from "../modules/auth/session.model.js";
-import { verifyAccessToken } from "../modules/auth/auth.utils.js";
+import { fromNodeHeaders } from "better-auth/node";
+import type { NextFunction, Request, Response } from "express";
+import { getAuth } from "../modules/auth/better-auth.js";
 import { User } from "../modules/user/user.model.js";
 
 export interface AuthenticatedUser {
@@ -23,40 +23,20 @@ export const authenticate = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const accessToken = req.cookies?.gb_access;
-
-    if (!accessToken) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required"
-      });
-      return;
-    }
-
-    const payload = verifyAccessToken(accessToken);
-
-    const session = await Session.findOne({
-      _id: payload.sid,
-      userId: payload.sub,
-      revokedAt: null,
-      expiresAt: { $gt: new Date() }
+    const session = await getAuth().api.getSession({
+      headers: fromNodeHeaders(req.headers)
     });
 
     if (!session) {
-      res.status(401).json({
-        success: false,
-        message: "Session is invalid or expired"
-      });
+      res.status(401).json({ success: false, message: "Authentication required" });
       return;
     }
 
-    const user = await User.findById(payload.sub);
+    // Role and status are read fresh, so admin changes apply immediately.
+    const user = await User.findById(session.user.id);
 
     if (!user || user.accountStatus !== "active") {
-      res.status(401).json({
-        success: false,
-        message: "Account is unavailable"
-      });
+      res.status(401).json({ success: false, message: "Account is unavailable" });
       return;
     }
 
@@ -70,9 +50,6 @@ export const authenticate = async (
 
     next();
   } catch {
-    res.status(401).json({
-      success: false,
-      message: "Invalid or expired access token"
-    });
+    res.status(401).json({ success: false, message: "Invalid or expired session" });
   }
 };
